@@ -50,6 +50,30 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+  spark:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    container_name: crypto_dw_spark
+    profiles: ["streaming"]
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-crypto_user}:${POSTGRES_PASSWORD:-crypto_secret_password_2026}@postgres:5432/${POSTGRES_DB:-crypto_dw}"
+      SPARK_DRIVER_MEMORY: "768m"
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+    deploy:
+      resources:
+        limits:
+          memory: 1500M
+    entrypoint: ["tail", "-f", "/dev/null"]
 
 volumes:
   postgres_data:
