@@ -20,3 +20,6 @@ data/*
 .vscode/
 .env
 pyrefly.toml
+dbt_warehouse/target/
+dbt_warehouse/logs/
+dbt_warehouse/dbt_packages/

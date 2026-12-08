@@ -1,0 +1,12 @@
+crypto_warehouse:
+  target: dev
+  outputs:
+    dev:
+      dbname: "{{ env_var('POSTGRES_DB', 'crypto_dw') }}"
+      schema: staging
+      threads: 4
+      type: postgres
+      host: "{{ env_var('DBT_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
+      user: "{{ env_var('DBT_USER', 'dbt_runner') }}"
+      password: "{{ env_var('DBT_PASSWORD')}}"

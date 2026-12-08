@@ -1,0 +1,24 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: "Raw trade data from Binance's websocket."
+    tables:
+      - name: trades
+        description: "One row per trade."
+        loaded_at_field: "to_timestamp(ingested_at_ms / 1000.0)"
+        freshness:
+          warn_after: {count: 15, period: minute}
+          error_after: {count: 60, period: minute}
+  
+  - name: ops
+    schema: ops
+    description: "Data used to operate the system."
+    tables:
+      - name: bars
+        description: "One row per OHLCV bar"
+      - name: alerts
+        description: "One row per alert"
+      - name: detector_config
+        description: "One row per detector configuration"
