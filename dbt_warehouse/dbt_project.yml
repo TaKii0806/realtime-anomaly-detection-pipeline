@@ -16,3 +16,7 @@ models:
     marts:
       +materialized: table
       +schema: marts
+
+seeds:
+  crypto_warehouse:
+    +schema: marts

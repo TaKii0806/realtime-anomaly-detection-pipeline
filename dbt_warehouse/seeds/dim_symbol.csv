@@ -1,0 +1,2 @@
+symbol,base_asset,quote_asset,asset_class,exchange,is_active
+BTCUSDT,BTC,USDT,Layer-1,Binance,true
