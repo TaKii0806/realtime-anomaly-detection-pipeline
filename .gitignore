@@ -23,3 +23,5 @@ pyrefly.toml
 dbt_warehouse/target/
 dbt_warehouse/logs/
 dbt_warehouse/dbt_packages/
+dbt_warehouse/.user.yml
+logs/

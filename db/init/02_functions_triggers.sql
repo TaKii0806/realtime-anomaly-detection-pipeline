@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS ops.config_audit_log (
 );
 
 INSERT INTO ops.detector_config(config_key, threshold, window_size, updated_at_ms)
-VALUES ('z_score_btc', 3.0000, 60, EXTRACT(EPOCH FROM NOW()) * 1000)
+VALUES ('z_score', 3.0000, 60, EXTRACT(EPOCH FROM NOW()) * 1000)
 ON CONFLICT (config_key) DO NOTHING;
 
 -- 2. TRIGGER AUDIT: Insert into ops.config_audit_log when UPDATE
