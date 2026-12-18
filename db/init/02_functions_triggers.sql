@@ -48,7 +48,7 @@ BEGIN
     WITH trade_lag AS (
         SELECT
             trade_id AS current_id,
-            LAG(trade_id) OVER (ORDER BY trade_time_ms) AS previous_id
+            LAG(trade_id) OVER (ORDER BY trade_id) AS previous_id
         FROM raw.trades
         WHERE symbol = p_symbol
     )
