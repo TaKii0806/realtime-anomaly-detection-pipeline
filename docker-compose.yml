@@ -74,9 +74,45 @@ services:
         limits:
           memory: 1500M
     entrypoint: ["tail", "-f", "/dev/null"]
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/airflow/Dockerfile
+    container_name: crypto_dw_airflow
+    profiles: ["warehouse"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./dbt_warehouse:/opt/airflow/dbt_warehouse
+    environment:
+      AIRFLOW__CORE__EXECUTOR: "LocalExecutor"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://${POSTGRES_USER:-crypto_user}:${POSTGRES_PASSWORD:-crypto_secret_password_2026}@postgres:5432/airflow_db"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      DBT_HOST: "postgres"
+      POSTGRES_DB: "${POSTGRES_DB:-crypto_dw}"
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
+      DBT_USER: "${DBT_USER:-dbt_runner}"
+      DBT_PASSWORD: "${DBT_PASSWORD:-}"
+    command: ["standalone"]
+    deploy:
+      resources:
+        limits:
+          memory: 2000M
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
 volumes:
   postgres_data:
     name: crypto_dw_postgres_data
   kafka_data:
     name: crypto_dw_kafka_data
+
