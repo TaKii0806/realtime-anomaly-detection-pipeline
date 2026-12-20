@@ -60,7 +60,8 @@ def run_streaming_job(
         run_streaming_trades(raw_kafka_df, DB_CONN),
         run_streaming_dlq(raw_dlq_df, DB_CONN)
     ]
-    queries = [w.start() for w in writers]
+    for w in writers:
+        w.start()
     try:
         spark.streams.awaitAnyTermination()
     finally:

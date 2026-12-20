@@ -1,13 +1,11 @@
-from datetime import datetime, timedelta, timezone
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+
+import psycopg2
 from airflow import DAG
 from airflow.operators.bash import BashOperator
 from airflow.operators.python import PythonOperator
-import logging
-import os
-import psycopg2
-from dotenv import load_dotenv
-
-load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -19,19 +17,20 @@ def check_trade_id_gaps(symbol:str="BTCUSDT", **context) -> dict[str, str|int]:
         "user": os.getenv("DBT_USER"),
         "password": os.getenv("DBT_PASSWORD")
     }
+    conn = None
     try:
-        with psycopg2.connect(**conn_params) as conn:
-            with conn.cursor() as cur:
-                sql = """
+        with psycopg2.connect(**conn_params) as conn, conn.cursor() as cur:
+            sql = """
                 SELECT 
                     COUNT(*) AS gap_count,
                     COALESCE(SUM(missing_count), 0) AS total_missing_trades
                 FROM ops.fn_find_trade_gaps(%s)
                 """
-                cur.execute(sql, (symbol,))
-                row = cur.fetchone()
+            cur.execute(sql, (symbol,))
+            row = cur.fetchone()
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
     if row == None or int(row[0]) == 0:
         logger.info("No missing count detected.")
         gap_count = 0
@@ -53,7 +52,7 @@ def notify_status(**context):
     )
 
 default_args = {
-    "owner": "kien_the_great",
+    "owner": "trung_kien",
     "depends_on_past": False,
     "retries": 2,
     "retry_delay": timedelta(minutes = 2),
@@ -62,7 +61,7 @@ default_args = {
 with DAG(
     dag_id = "warehouse_hourly",
     default_args = default_args,
-    start_date = datetime(2026, 12, 18, tzinfo=timezone.utc),
+    start_date = datetime(2026, 12, 18, tzinfo=UTC),
     schedule = "@hourly",
     catchup = False,
     max_active_runs = 1,

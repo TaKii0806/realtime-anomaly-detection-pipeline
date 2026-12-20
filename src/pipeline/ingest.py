@@ -1,14 +1,15 @@
 import argparse
 import asyncio
 import logging
-import sys
 import os
-from confluent_kafka import Producer
+import sys
 
+from confluent_kafka import Producer
 from dotenv import load_dotenv
-from pipeline.runner import JsonlSink, PipelineStats, batcher, receiver
+
+from pipeline.runner import PipelineStats, batcher, receiver
 from pipeline.sources import BinanceWebSocketSource, ReplaySource
-from pipeline.storage.repository import PostgresSink, PostgresTradeRepository, PostgresRejectedSink
+from pipeline.storage.repository import PostgresRejectedSink, PostgresSink, PostgresTradeRepository
 from pipeline.streaming.kafka_sink import KafkaDlqSink, KafkaTradeSink
 
 load_dotenv()
@@ -54,7 +55,8 @@ async def run_pipeline(
 
     # 1. Initialize data source
     if source_type == "binance":
-        source = BinanceWebSocketSource()
+        ws_url = f"wss://stream.binance.com:9443/ws/{symbol.lower()}@trade"
+        source = BinanceWebSocketSource(url=ws_url)
         check_future_time = True
     elif source_type == "replay":
         source = ReplaySource(file_path=file_path, speed=speed)
@@ -97,7 +99,7 @@ async def run_pipeline(
         else:
             logger.info("Pipeline running indefinitely. Press Ctrl+C to stop.")
             await receiver_task
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.info("Runtime duration reached. Initiating graceful shutdown...")
     except asyncio.CancelledError:
         logger.info("Pipeline cancelled. Initiating graceful shutdown...")
@@ -178,8 +180,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--sink",
         choices=["postgres", "kafka"],
-        default="postgres",
-        help="Choose sink (default: postgres)"
+        default="kafka",
+        help="Choose sink (default: kafka)"
     )
     parser.add_argument(
         "--kafka-bootstrap",

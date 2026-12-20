@@ -3,13 +3,11 @@ from __future__ import annotations
 import logging
 
 import psycopg
-from dotenv import load_dotenv
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import BooleanType, DoubleType, LongType, StringType, StructField, StructType
 
 logger = logging.getLogger(__name__)
-load_dotenv()
 
 TRADE_SCHEMA = StructType([
     StructField("symbol", StringType()),

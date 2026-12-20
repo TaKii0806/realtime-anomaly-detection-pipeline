@@ -4,16 +4,17 @@ Consume raw trades, aggregates closed OHLCV bars, execute anomaly detection
 
 import json
 import logging
+import os
 import time
-from typing import Sequence
+from collections import deque
+from collections.abc import Sequence
+
 import psycopg
 from dotenv import load_dotenv
-import os
-from collections import deque
 
 from pipeline.models import Trade
 from pipeline.processing.bars import Bar, build_bars
-from pipeline.processing.detectors import RollingZScoreDetector, Alert
+from pipeline.processing.detectors import Alert, RollingZScoreDetector
 
 logger = logging.getLogger("pipeline.process")
 
@@ -76,6 +77,10 @@ def save_alerts(cur: psycopg.Cursor, alerts: Sequence[Alert], detector_name:str 
         params.append((a.symbol, detector_name, a.bar_start_ms, bar_end_ms, a.metric_value, a.threshold, details, a.created_at_ms))
     cur.executemany(sql, params)
 
+def get_config(cur: psycopg.Cursor, config_key:str = "z_score"):
+    sql = "SELECT threshold, window_size FROM ops.detector_config WHERE config_key = %s"
+    cur.execute(sql, (config_key,))
+    return cur.fetchone()
 def run_processing_cycle(
     conn_info:str,
     detector: RollingZScoreDetector,
@@ -98,36 +103,34 @@ def run_processing_cycle(
         now_ms = int(time.time() * 1000)
     watermark_ms = now_ms - grace_period_ms
 
-    with psycopg.connect(conn_info) as conn:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                start_ms = get_checkpoint(cur, checkpoint_name)
-                if start_ms == 0:
-                    sql = "SELECT MIN(trade_time_ms) FROM raw.trades WHERE symbol = %s"
-                    cur.execute(sql, (symbol, ))
-                    row = cur.fetchone()
-                    if not row or row[0] is None:
-                        logger.info("No trades available for %s.", symbol)
-                        return {"bars":0, "alerts":0}
-                    start_ms = int(row[0] // interval_ms) * interval_ms
-                end_ms = (watermark_ms // interval_ms) * interval_ms
-                if end_ms <= start_ms:
-                    return {"bars":0, "alerts":0}
-                trades = fetch_trades_range(cur, symbol, start_ms, end_ms)
-                bars = build_bars(trades, bar_seconds)
-                bars = [b for b in bars if (b.bar_start_ms + interval_ms <= end_ms)]
-                
-                alerts = []
-                for b in bars:
-                    alert = detector.process(b)
-                    if alert:
-                        alerts.append(alert)
-                
-                save_bars(cur, bars)
-                save_alerts(cur, alerts, detector_name= 'z_score', bar_seconds=bar_seconds)
-                save_checkpoint(cur, checkpoint_name, end_ms, now_ms)
-                
-                return {"bars": len(bars), "alerts": len(alerts), "new_checkpoint": end_ms}
+    with psycopg.connect(conn_info) as conn, conn.transaction(), conn.cursor() as cur:
+        start_ms = get_checkpoint(cur, checkpoint_name)
+        if start_ms == 0:
+            sql = "SELECT MIN(trade_time_ms) FROM raw.trades WHERE symbol = %s"
+            cur.execute(sql, (symbol,))
+            row = cur.fetchone()
+            if not row or row[0] is None:
+                logger.info("No trades available for %s.", symbol)
+                return {"bars": 0, "alerts": 0}
+            start_ms = int(row[0] // interval_ms) * interval_ms
+        end_ms = (watermark_ms // interval_ms) * interval_ms
+        if end_ms <= start_ms:
+            return {"bars": 0, "alerts": 0}
+        trades = fetch_trades_range(cur, symbol, start_ms, end_ms)
+        bars = build_bars(trades, bar_seconds)
+        bars = [b for b in bars if (b.bar_start_ms + interval_ms <= end_ms)]
+
+        alerts = []
+        for b in bars:
+            alert = detector.process(b)
+            if alert:
+                alerts.append(alert)
+
+        save_bars(cur, bars)
+        save_alerts(cur, alerts, detector_name="z_score", bar_seconds=bar_seconds)
+        save_checkpoint(cur, checkpoint_name, end_ms, now_ms)
+
+        return {"bars": len(bars), "alerts": len(alerts), "new_checkpoint": end_ms}
 
 if __name__ == "__main__":
     logging.basicConfig(
@@ -138,16 +141,25 @@ if __name__ == "__main__":
     DB_CONN = os.getenv("DATABASE_URL")
     if not DB_CONN:
         raise ValueError ("DATABASE_URL is not set. Please define it in your .env file or system environment.")
-    detector = RollingZScoreDetector()
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            sql = """SELECT close FROM ops.bars 
-            WHERE symbol = %s AND bar_seconds = %s
-            ORDER BY bar_start_ms DESC
-            LIMIT 30
-            """
-            cur.execute(sql, ("BTCUSDT", 60))
-            rows = cur.fetchall()
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        config = get_config(cur)
+        if config is None:
+            detector = RollingZScoreDetector()
+            window_size = 30
+            threshold = 3.0
+        else:
+            detector = RollingZScoreDetector(window_size=int(config[1]), threshold=float(config[0]))
+            window_size = int(config[1])
+            threshold = float(config[0])
+        sql = """SELECT close FROM ops.bars 
+        WHERE symbol = %s AND bar_seconds = %s
+        ORDER BY bar_start_ms DESC
+        LIMIT %s
+        """
+        cur.execute(sql, ("BTCUSDT", 60, window_size))
+        rows = cur.fetchall()
+
+
     detector.windows["BTCUSDT"] = deque(
         (float(r[0]) for r in reversed(rows)),
         maxlen=detector.window_size,

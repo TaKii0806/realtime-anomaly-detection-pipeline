@@ -1,14 +1,18 @@
-from pipeline.api.schemas import StatsResponse
-from pipeline.api.schemas import AlertResponse
-from pipeline.api.schemas import BarResponse
-from pipeline.api.schemas import TradeResponse
-from pipeline.api.schemas import HealthResponse
-from fastapi import HTTPException
-from dotenv import load_dotenv
-from fastapi import FastAPI, Query, Depends
-from collections.abc import Iterator
-import psycopg
 import os
+from collections.abc import Iterator
+
+import psycopg
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from pipeline.api.schemas import (
+    AlertResponse,
+    BarResponse,
+    HealthResponse,
+    StatsResponse,
+    TradeResponse,
+)
+
 load_dotenv()
 
 
@@ -22,7 +26,11 @@ def get_db() -> Iterator[psycopg.Connection]:
     DB_CONN = os.getenv('DATABASE_URL')
     if not DB_CONN:
         raise HTTPException(status_code=500, detail='DATABASE_URL is not configured')
-    with psycopg.connect(DB_CONN) as conn:
+    try:
+        conn = psycopg.connect(DB_CONN)
+    except psycopg.Error as e:
+        raise HTTPException(status_code=503, detail=f'DB Error: {e}') from e
+    with conn:
         yield conn
 
 @app.get("/health", response_model=HealthResponse)
@@ -121,6 +129,6 @@ def get_stats(
         else:
             total_rejected = ans[0]
         error_rate = 0.0
-        if total_trades != 0:
+        if (total_trades + total_rejected) > 0:
             error_rate = total_rejected / (total_trades + total_rejected)
         return StatsResponse(symbol=symbol, total_trades=total_trades, total_rejected=total_rejected, error_rate=error_rate, p50_latency_ms=p50_latency_ms, p95_latency_ms=p95_latency_ms)
