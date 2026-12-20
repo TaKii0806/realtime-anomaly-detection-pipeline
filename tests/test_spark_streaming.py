@@ -1,12 +1,19 @@
-"""Unit tests for Spark Structured Streaming transformations in spark_streaming_job.py."""
+"""Unit tests for Spark Structured Streaming transformations (bars, trades, DLQ)."""
 
 import json
+
 import pytest
 from pyspark.sql import SparkSession
 
-from pipeline.streaming.spark_streaming_job import (
+from pipeline.streaming.spark_streaming_bars import (
     aggregate_streaming_bars,
     parse_kafka_trade,
+)
+from pipeline.streaming.spark_streaming_dlq import (
+    parse_kafka_trade as parse_kafka_dlq,
+)
+from pipeline.streaming.spark_streaming_trade import (
+    parse_kafka_trade as parse_kafka_raw_trade,
 )
 
 
@@ -78,3 +85,51 @@ def test_aggregate_streaming_bars_computes_ohlcv_and_bar_date(spark, tmp_path):
     assert bar["volume"] == pytest.approx(3.5)
     assert bar["trade_count"] == 3
     assert str(bar["bar_date"]) == "2023-11-14"
+
+
+def test_parse_kafka_raw_trade_adds_ingested_at_ms(spark, tmp_path):
+    """Verify raw trade stream parser filters invalid rows and attaches UTC ingested_at_ms."""
+    raw_file = tmp_path / "raw_trades.txt"
+    lines = [
+        json.dumps({"symbol": "BTCUSDT", "trade_id": 100, "price": 65000.5, "quantity": 0.1, "trade_time_ms": 1700000041000, "is_buyer_maker": True}),
+        json.dumps({"symbol": "BTCUSDT", "trade_id": 101, "price": 0.0, "quantity": 0.1, "trade_time_ms": 1700000042000, "is_buyer_maker": False}),
+        "CORRUPT",
+    ]
+    raw_file.write_text("\n".join(lines), encoding="utf-8")
+
+    raw_df = spark.read.text(str(raw_file))
+    rows = parse_kafka_raw_trade(raw_df).collect()
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["symbol"] == "BTCUSDT"
+    assert row["trade_id"] == 100
+    assert row["is_buyer_maker"] is True
+    assert isinstance(row["ingested_at_ms"], int)
+    assert row["ingested_at_ms"] > 0
+
+
+def test_parse_kafka_dlq_handles_valid_and_corrupt_payloads(spark, tmp_path):
+    """Verify DLQ parser extracts reason/raw and falls back safely on non-JSON messages."""
+    raw_file = tmp_path / "dlq_messages.txt"
+    lines = [
+        json.dumps({"reason": "negative price", "raw": {"s": "BTCUSDT", "p": "-10"}}),
+        "NOT_VALID_JSON",
+    ]
+    raw_file.write_text("\n".join(lines), encoding="utf-8")
+
+    raw_df = spark.read.text(str(raw_file))
+    parsed_df = parse_kafka_dlq(raw_df)
+
+    assert "raw_value" not in parsed_df.columns
+    rows = parsed_df.collect()
+    assert len(rows) == 2
+
+    by_reason = {r["reason"]: r for r in rows}
+    assert "negative price" in by_reason
+    assert json.loads(by_reason["negative price"]["raw"]) == {"s": "BTCUSDT", "p": "-10"}
+    assert isinstance(by_reason["negative price"]["received_at_ms"], int)
+
+    assert "unknown" in by_reason
+    assert by_reason["unknown"]["raw"] == "NOT_VALID_JSON"
+    assert by_reason["unknown"]["received_at_ms"] > 0

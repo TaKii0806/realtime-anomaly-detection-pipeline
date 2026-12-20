@@ -43,7 +43,7 @@ async def run_pipeline(
     batch_size: int = 500,
     flush_interval_s: float = 1.0,
     minutes: float | None = None,
-    sink_type: str = 'postgres',
+    sink_type: str = 'kafka',
     kafka_bootstrap:str = "localhost:9092"
 ) -> None:
     """
