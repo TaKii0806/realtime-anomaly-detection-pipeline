@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-secrets:
+    name: Lint (ruff) & Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: pip install "ruff>=0.1.0"
+
+      - name: Run ruff linter
+        run: ruff check src/ tests/ dags/
+
+  dbt-parse:
+    name: Validate dbt Project
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dbt Core & Postgres adapter
+        run: pip install dbt-core==1.12.8 dbt-postgres==1.11.0
+
+      - name: Parse dbt models, schemas, and tests
+        working-directory: dbt_warehouse
+        env:
+          DBT_PASSWORD: ci_placeholder
+        run: dbt parse --profiles-dir .
+
+  test:
+    name: Unit & Integration Tests (pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: crypto_user
+          POSTGRES_PASSWORD: crypto_secret_password_2026 # Ephemeral CI-only password
+          POSTGRES_DB: crypto_dw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U crypto_user -d crypto_dw"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (required by PySpark)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Initialize PostgreSQL schemas, functions, and roles
+        env:
+          PGPASSWORD: crypto_secret_password_2026
+        run: |
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client)
+          psql -h localhost -U crypto_user -d crypto_dw -v ON_ERROR_STOP=1 -f db/init/01_init_schemas.sql
+          psql -h localhost -U crypto_user -d crypto_dw -v ON_ERROR_STOP=1 -f db/init/02_functions_triggers.sql
+          psql -h localhost -U crypto_user -d crypto_dw -v ON_ERROR_STOP=1 -f db/init/03_roles_and_grants.sql
+
+      - name: Install project and test dependencies
+        run: pip install -e ".[dev,streaming]"
+
+      - name: Run pytest suite
+        env:
+          DATABASE_URL: "host=localhost port=5432 dbname=crypto_dw user=crypto_user password=crypto_secret_password_2026"
+          TEST_DATABASE_URL: "host=localhost port=5432 dbname=crypto_dw user=crypto_user password=crypto_secret_password_2026"
+        run: pytest -v
