@@ -1,7 +1,9 @@
 """Integration tests for PostgresTradeRepository."""
 
 import os
+
 import pytest
+
 from pipeline.models import Trade
 from pipeline.storage.repository import PostgresTradeRepository
 
@@ -31,15 +33,13 @@ def clean_trades_table():
     """Clean up TESTREPO rows in raw.trades before and after each test."""
     import psycopg
 
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
 
     yield
 
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
 
 
 def test_insert_many_inserts_records():
@@ -90,6 +90,7 @@ def test_fetch_since_returns_ordered_trades():
 def test_postgres_sink_writes_batches():
     """Verify that PostgresSink correctly offloads writes to thread pool."""
     import asyncio
+
     from pipeline.storage.repository import PostgresSink
 
     repo = PostgresTradeRepository(DB_CONN)
@@ -112,13 +113,12 @@ def test_insert_rejected_records():
 
     repo.insert_rejected(items)
 
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM raw.rejected_events WHERE reason LIKE %s;", (f"[{TEST_SYMBOL}]%",))
-            row = cur.fetchone()
-            assert row is not None and row[0] == 2
-            # Clean up only test rows
-            cur.execute("DELETE FROM raw.rejected_events WHERE reason LIKE %s;", (f"[{TEST_SYMBOL}]%",))
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM raw.rejected_events WHERE reason LIKE %s;", (f"[{TEST_SYMBOL}]%",))
+        row = cur.fetchone()
+        assert row is not None and row[0] == 2
+        # Clean up only test rows
+        cur.execute("DELETE FROM raw.rejected_events WHERE reason LIKE %s;", (f"[{TEST_SYMBOL}]%",))
 
 
 

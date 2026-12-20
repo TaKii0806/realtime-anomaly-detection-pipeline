@@ -1,8 +1,7 @@
 """Unit tests for RollingZScoreDetector."""
 
-import pytest
 from pipeline.processing.bars import Bar
-from pipeline.processing.detectors import Alert, RollingZScoreDetector
+from pipeline.processing.detectors import RollingZScoreDetector
 
 
 def _make_bar(

@@ -2,6 +2,7 @@
 
 import os
 from unittest.mock import patch
+
 import psycopg
 import pytest
 
@@ -35,12 +36,11 @@ def _make_trade(trade_id: int, price: float, trade_time_ms: int) -> Trade:
 def clean_test_tables():
     """Clean up test records across raw and ops schemas before and after each test."""
     def _cleanup() -> None:
-        with psycopg.connect(DB_CONN) as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute("DELETE FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute("DELETE FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute("DELETE FROM ops.checkpoints WHERE name = %s;", (TEST_CHECKPOINT,))
+        with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute("DELETE FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute("DELETE FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute("DELETE FROM ops.checkpoints WHERE name = %s;", (TEST_CHECKPOINT,))
 
     _cleanup()
     yield
@@ -143,14 +143,13 @@ def test_process_idempotency_and_alert_generation():
     )
     assert res_2 == {"bars": 0, "alerts": 0}
 
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
-            bars_row = cur.fetchone()
-            assert bars_row is not None and bars_row[0] == 6
-            cur.execute("SELECT COUNT(*) FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
-            alerts_row = cur.fetchone()
-            assert alerts_row is not None and alerts_row[0] == 1
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
+        bars_row = cur.fetchone()
+        assert bars_row is not None and bars_row[0] == 6
+        cur.execute("SELECT COUNT(*) FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
+        alerts_row = cur.fetchone()
+        assert alerts_row is not None and alerts_row[0] == 1
 
 
 def test_process_transaction_rollback_on_failure():
@@ -162,22 +161,23 @@ def test_process_transaction_rollback_on_failure():
 
     detector = RollingZScoreDetector(window_size=10, threshold=3.0, min_periods=5)
 
-    with patch("pipeline.processing.process.save_alerts", side_effect=RuntimeError("Simulated DB crash")):
-        with pytest.raises(RuntimeError, match="Simulated DB crash"):
-            run_processing_cycle(
-                DB_CONN,
-                detector,
-                symbol=TEST_SYMBOL,
-                bar_seconds=60,
-                grace_period_ms=5000,
-                checkpoint_name=TEST_CHECKPOINT,
-                now_ms=BASE_MINUTE_MS + 70_000,
-            )
+    with (
+        patch("pipeline.processing.process.save_alerts", side_effect=RuntimeError("Simulated DB crash")),
+        pytest.raises(RuntimeError, match="Simulated DB crash"),
+    ):
+        run_processing_cycle(
+            DB_CONN,
+            detector,
+            symbol=TEST_SYMBOL,
+            bar_seconds=60,
+            grace_period_ms=5000,
+            checkpoint_name=TEST_CHECKPOINT,
+            now_ms=BASE_MINUTE_MS + 70_000,
+        )
 
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
-            bars_row = cur.fetchone()
-            assert bars_row is not None and bars_row[0] == 0
-            assert get_checkpoint(cur, TEST_CHECKPOINT) == 0
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
+        bars_row = cur.fetchone()
+        assert bars_row is not None and bars_row[0] == 0
+        assert get_checkpoint(cur, TEST_CHECKPOINT) == 0
 

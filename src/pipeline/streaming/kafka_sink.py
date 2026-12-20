@@ -1,8 +1,10 @@
 import asyncio
-import logging
 import json
+import logging
+from collections.abc import Sequence
 from dataclasses import asdict
-from typing import Any, Sequence
+from typing import Any
+
 from confluent_kafka import Producer
 
 logger = logging.getLogger(__name__)
@@ -89,5 +91,3 @@ class KafkaDlqSink:
                 if remaining > 0:
                     logger.warning("%d rejected-trades remaining un-flushed after timeout", remaining)
             await asyncio.to_thread(_sync_write)
-
-

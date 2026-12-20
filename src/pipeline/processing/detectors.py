@@ -1,9 +1,12 @@
+import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Protocol
-from pipeline.processing.bars import Bar
+
 import numpy as np
-import time
+
+from pipeline.processing.bars import Bar
+
 
 @dataclass(frozen=True)
 class Alert:

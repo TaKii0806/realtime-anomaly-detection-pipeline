@@ -1,4 +1,5 @@
 import asyncio
+
 from pipeline.models import Trade
 from pipeline.runner import ListSink, PipelineStats, batcher, receiver
 

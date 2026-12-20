@@ -5,9 +5,9 @@ import os
 from collections.abc import Iterator
 from unittest.mock import MagicMock
 
-from fastapi.testclient import TestClient
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
 from pipeline.api.main import app, get_db
 from pipeline.models import Trade
@@ -26,18 +26,19 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def clean_api_test_data():
-    """Remove test rows for TESTAPI before and after each test without touching live BTCUSDT data."""
+def clean_api_test_data(monkeypatch: pytest.MonkeyPatch):
+    """Bind API DATABASE_URL to DB_CONN and isolate TESTAPI rows before/after each test."""
+    monkeypatch.setenv("DATABASE_URL", DB_CONN)
+
     def _cleanup() -> None:
-        with psycopg.connect(DB_CONN) as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute("DELETE FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute("DELETE FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
-                cur.execute(
-                    "DELETE FROM raw.rejected_events WHERE reason LIKE %s;",
-                    (f"[{TEST_SYMBOL}]%",),
-                )
+        with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM raw.trades WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute("DELETE FROM ops.bars WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute("DELETE FROM ops.alerts WHERE symbol = %s;", (TEST_SYMBOL,))
+            cur.execute(
+                "DELETE FROM raw.rejected_events WHERE reason LIKE %s;",
+                (f"[{TEST_SYMBOL}]%",),
+            )
 
     _cleanup()
     yield
@@ -94,12 +95,11 @@ def test_get_latest_trades_and_validation():
 
 def test_get_bars_and_validation():
     """Verify /bars returns bars newest-first and enforces parameter bounds."""
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            save_bars(cur, [
-                Bar(TEST_SYMBOL, 60, 1700000040000, 80000.0, 80100.0, 79900.0, 80050.0, 1.5, 10),
-                Bar(TEST_SYMBOL, 60, 1700000100000, 80050.0, 80200.0, 80000.0, 80150.0, 2.0, 15),
-            ])
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        save_bars(cur, [
+            Bar(TEST_SYMBOL, 60, 1700000040000, 80000.0, 80100.0, 79900.0, 80050.0, 1.5, 10),
+            Bar(TEST_SYMBOL, 60, 1700000100000, 80050.0, 80200.0, 80000.0, 80150.0, 2.0, 15),
+        ])
 
     resp = client.get(f"/bars?symbol={TEST_SYMBOL}&bar_seconds=60&limit=10")
     assert resp.status_code == 200
@@ -114,12 +114,11 @@ def test_get_bars_and_validation():
 
 def test_get_alerts():
     """Verify /alerts returns stored JSONB details and orders by bar_end_ms DESC."""
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            save_alerts(cur, [
-                Alert(TEST_SYMBOL, "PRICE_SPIKE", "WARNING", 4.2, 3.0, 1700000040000, 1700000105000),
-                Alert(TEST_SYMBOL, "PRICE_PLUNGE", "WARNING", -3.8, 3.0, 1700000100000, 1700000165000),
-            ])
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        save_alerts(cur, [
+            Alert(TEST_SYMBOL, "PRICE_SPIKE", "WARNING", 4.2, 3.0, 1700000040000, 1700000105000),
+            Alert(TEST_SYMBOL, "PRICE_PLUNGE", "WARNING", -3.8, 3.0, 1700000100000, 1700000165000),
+        ])
 
     resp = client.get(f"/alerts?symbol={TEST_SYMBOL}&limit=10")
     assert resp.status_code == 200
@@ -132,31 +131,30 @@ def test_get_alerts():
 
 def test_get_stats_metrics_and_empty_symbol():
     """Verify /stats computes total_trades, error_rate, and p50/p95 latencies accurately."""
-    with psycopg.connect(DB_CONN) as conn:
-        with conn.cursor() as cur:
-            # Insert 4 trades with deterministic latencies: 10, 20, 30, 100 ms
-            base_t = 1700000000000
-            for idx, lat in enumerate([10, 20, 30, 100], start=1):
-                cur.execute(
-                    """
-                    INSERT INTO raw.trades
-                        (symbol, trade_id, price, quantity, trade_time_ms, is_buyer_maker, ingested_at_ms)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s);
-                    """,
-                    (TEST_SYMBOL, idx, 80000.0, 0.1, base_t + idx, False, base_t + idx + lat),
-                )
-            # Insert 1 rejected event
+    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
+        # Insert 4 trades with deterministic latencies: 10, 20, 30, 100 ms
+        base_t = 1700000000000
+        for idx, lat in enumerate([10, 20, 30, 100], start=1):
             cur.execute(
                 """
-                INSERT INTO raw.rejected_events (received_at_ms, reason, raw_payload)
-                VALUES (%s, %s, %s::jsonb);
+                INSERT INTO raw.trades
+                    (symbol, trade_id, price, quantity, trade_time_ms, is_buyer_maker, ingested_at_ms)
+                VALUES (%s, %s, %s, %s, %s, %s, %s);
                 """,
-                (base_t, f"[{TEST_SYMBOL}] Invalid price", json.dumps({"p": "-1"})),
+                (TEST_SYMBOL, idx, 80000.0, 0.1, base_t + idx, False, base_t + idx + lat),
             )
-            cur.execute("SELECT COUNT(*) FROM raw.rejected_events;")
-            row = cur.fetchone()
-            assert row is not None
-            expected_rejected = int(row[0])
+        # Insert 1 rejected event
+        cur.execute(
+            """
+            INSERT INTO raw.rejected_events (received_at_ms, reason, raw_payload)
+            VALUES (%s, %s, %s::jsonb);
+            """,
+            (base_t, f"[{TEST_SYMBOL}] Invalid price", json.dumps({"p": "-1"})),
+        )
+        cur.execute("SELECT COUNT(*) FROM raw.rejected_events;")
+        row = cur.fetchone()
+        assert row is not None
+        expected_rejected = int(row[0])
 
     resp = client.get(f"/stats?symbol={TEST_SYMBOL}")
     assert resp.status_code == 200

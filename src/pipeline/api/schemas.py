@@ -1,7 +1,9 @@
 """Pydantic response schemas for the Crypto Anomaly Detection API."""
 
 from typing import Any
+
 from pydantic import BaseModel
+
 
 class HealthResponse(BaseModel):
     status: str

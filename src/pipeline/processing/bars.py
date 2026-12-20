@@ -1,8 +1,10 @@
 #OHLCV Time Bar Aggregator for trade streams.
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
+
 from pipeline.models import Trade
+
 
 @dataclass(frozen=True)
 class Bar:
@@ -23,7 +25,7 @@ def build_bars(trades: Sequence[Trade], bar_seconds:int=60) -> list[Bar]:
     interval_ms = bar_seconds * 1000
     bars: list[Bar] = []
 
-    trade_groups = dict()
+    trade_groups = {}
     for trade in trades:
         bar_start_ms = (trade.trade_time_ms // interval_ms) * interval_ms
         if (trade.symbol, bar_start_ms) not in trade_groups:

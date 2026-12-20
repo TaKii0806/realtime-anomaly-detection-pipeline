@@ -2,8 +2,8 @@ import asyncio
 import json
 import logging
 import random
+from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import AsyncIterator
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,8 @@ class ReplaySource:
         self.speed = speed
 
     async def stream(self) -> AsyncIterator[dict]:
-        with open(self.file_path, "r", encoding="utf-8") as f:
+        # Local JSONL replay is used only for offline testing/development.
+        with open(self.file_path, "r", encoding="utf-8") as f:  # noqa: ASYNC230
             for line in f:
                 line = line.strip()
                 if not line:

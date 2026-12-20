@@ -1,4 +1,5 @@
 import pytest
+
 from pipeline.models import Trade
 from pipeline.validator import ValidationError, parse_trade
 

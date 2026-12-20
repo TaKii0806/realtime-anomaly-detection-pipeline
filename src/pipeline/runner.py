@@ -2,9 +2,10 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
-from typing import Any, Protocol, Sequence
+from typing import Any, Protocol
 
 from pipeline.models import Trade
 from pipeline.validator import ValidationError, parse_trade
@@ -140,7 +141,7 @@ async def batcher(
 
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=remaining_timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await _flush()
                 continue
 

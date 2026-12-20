@@ -1,8 +1,9 @@
 """Unit tests for OHLCV Time Bar Aggregator."""
 
 import pytest
+
 from pipeline.models import Trade
-from pipeline.processing.bars import Bar, build_bars
+from pipeline.processing.bars import build_bars
 
 
 def _make_trade(
