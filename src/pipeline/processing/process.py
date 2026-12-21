@@ -1,7 +1,7 @@
 """
 Consume raw trades, aggregates closed OHLCV bars, execute anomaly detection
 """
-
+import argparse
 import json
 import logging
 import os
@@ -81,6 +81,7 @@ def get_config(cur: psycopg.Cursor, config_key:str = "z_score"):
     sql = "SELECT threshold, window_size FROM ops.detector_config WHERE config_key = %s"
     cur.execute(sql, (config_key,))
     return cur.fetchone()
+
 def run_processing_cycle(
     conn_info:str,
     detector: RollingZScoreDetector,
@@ -131,6 +132,21 @@ def run_processing_cycle(
         save_checkpoint(cur, checkpoint_name, end_ms, now_ms)
 
         return {"bars": len(bars), "alerts": len(alerts), "new_checkpoint": end_ms}
+    
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--symbol",
+        type=str,
+        default="BTCUSDT"
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=10.0
+    )
+    parser.add_argument("--once", action="store_true")
+    return parser.parse_args()
 
 if __name__ == "__main__":
     logging.basicConfig(
@@ -141,28 +157,57 @@ if __name__ == "__main__":
     DB_CONN = os.getenv("DATABASE_URL")
     if not DB_CONN:
         raise ValueError ("DATABASE_URL is not set. Please define it in your .env file or system environment.")
-    with psycopg.connect(DB_CONN) as conn, conn.cursor() as cur:
-        config = get_config(cur)
-        if config is None:
-            detector = RollingZScoreDetector()
-            window_size = 30
-            threshold = 3.0
-        else:
-            detector = RollingZScoreDetector(window_size=int(config[1]), threshold=float(config[0]))
-            window_size = int(config[1])
-            threshold = float(config[0])
+    def warm_up_detector(conn_info:str , symbol: str = "BTCUSDT", bar_seconds: int = 60) -> RollingZScoreDetector:
+        
         sql = """SELECT close FROM ops.bars 
         WHERE symbol = %s AND bar_seconds = %s
         ORDER BY bar_start_ms DESC
         LIMIT %s
         """
-        cur.execute(sql, ("BTCUSDT", 60, window_size))
-        rows = cur.fetchall()
-
-
-    detector.windows["BTCUSDT"] = deque(
-        (float(r[0]) for r in reversed(rows)),
-        maxlen=detector.window_size,
-    )
-    result = run_processing_cycle(DB_CONN, detector)
-    logger.info("Processing cycle completed: %s", result)
+        with psycopg.connect(conn_info) as conn, conn.cursor() as cur:
+            config = get_config(cur)
+            if config is None:
+                window_size = 30
+                threshold = 3.0
+            else:
+                window_size = int(config[1])
+                threshold = float(config[0])
+            detector = RollingZScoreDetector(window_size=window_size, threshold=threshold)
+            cur.execute(sql, (symbol, bar_seconds, window_size))
+            rows = cur.fetchall()
+        detector.windows[symbol] = deque(
+            (float(r[0]) for r in reversed(rows)),
+            maxlen=detector.window_size,
+        )
+        return detector
+    args = parse_args()
+    symbol = args.symbol
+    interval = args.interval
+    once = args.once
+    if interval <= 0:
+        raise ValueError("Interval must be > 0!")
+    try:
+        error = 0
+        logger.info("[%s] Start execute anomaly detection for %.1f ", symbol, interval)
+        while True:
+            try:
+                detector = warm_up_detector(DB_CONN, symbol)
+                result = run_processing_cycle(DB_CONN, detector, symbol)
+                if result["bars"] > 0 or result["alerts"] > 0:
+                    logger.info("Processing cycle completed: %s", result)
+                else:
+                    logger.debug("Processing cycle completed: %s", result)
+                error = 0
+            except psycopg.Error as e:
+                logger.error("[%s][%s] Lost connection to PostgreSQL, try again...", symbol, e)
+                error += 1
+            if once and error == 0:
+                break
+            if error == 6:
+                logger.error("[%s] Unable to connect to PostgreSQL. Shutting down...", symbol)
+                break
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        logger.info("Worker stopped cleanly.")
