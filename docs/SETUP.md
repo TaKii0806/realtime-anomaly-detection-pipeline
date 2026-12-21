@@ -105,6 +105,12 @@ dbt build --profiles-dir .
 docker exec crypto_dw_airflow cat /opt/airflow/standalone_admin_password.txt
 ```
 
+If that file is missing (for example after recreating the container while reusing an existing `airflow_db` volume), reset the password:
+
+```bash
+docker exec -it crypto_dw_airflow airflow users reset-password -u admin -p <new_password>
+```
+
 Unpause `warehouse_hourly` to run every hour: `check_source_freshness → run_dbt_build → check_trade_gaps → notify`.
 
 **Metabase** – http://localhost:3000. Add a PostgreSQL database with host `postgres` (Docker internal hostname), port `5432`, database `crypto_dw`, user `bi_reader` (password in `db/init/03_roles_and_grants.sql`). Only the `marts` schema is visible to this role.
