@@ -1,142 +1,120 @@
-# DATA DICTIONARY — Từ Điển Dữ Liệu & Sơ Đồ Thực Thể (ERD)
+# DATA DICTIONARY — Operational PostgreSQL Schema (`raw` & `ops`)
 
-Tài liệu này đặc tả chi tiết toàn bộ các bảng, các trường, kiểu dữ liệu, ràng buộc và sơ đồ quan hệ dữ liệu trong hệ thống **Real-time Anomaly Detection Pipeline**.
+This document specifies the operational OLTP tables implemented in **PostgreSQL 16** (`db/init/01_init_schemas.sql` and `db/init/02_functions_triggers.sql`). For the **OLAP / Kimball Star Schema** implemented with dbt Core (`staging` and `marts`), see [DATA_MODEL.md](DATA_MODEL.md).
 
 ---
 
-## 1. Sơ đồ Quan hệ Thực thể (ERD)
+## 1. Entity Relationship Diagram (`raw` & `ops`)
 
 ```mermaid
 erDiagram
-    trades {
-        TEXT symbol PK "Mã cặp giao dịch (vd: BTCUSDT)"
-        INTEGER trade_id PK "Mã giao dịch do Binance cấp (Natural Key)"
-        REAL price "Giá khớp lệnh (USDT), CHECK (price > 0)"
-        REAL quantity "Khối lượng khớp (BTC), CHECK (quantity > 0)"
-        INTEGER trade_time_ms "Thời điểm khớp lệnh, UTC epoch ms"
-        INTEGER is_buyer_maker "1 nếu người mua là Maker, 0 nếu là Taker"
-        INTEGER ingested_at_ms "Thời điểm hệ thống ghi nhận, UTC epoch ms"
+    raw_trades {
+        varchar symbol PK "Trading pair (e.g. BTCUSDT)"
+        bigint trade_id PK "Exchange-assigned natural key"
+        numeric price "Execution price (NUMERIC 18,8, > 0)"
+        numeric quantity "Execution quantity (NUMERIC 18,8, > 0)"
+        bigint trade_time_ms "Trade event time (UTC epoch ms)"
+        boolean is_buyer_maker "True if seller aggressor"
+        bigint ingested_at_ms "Ingestion timestamp (UTC epoch ms)"
     }
 
-    rejected_events {
-        INTEGER id PK "Khóa chính tự tăng"
-        INTEGER received_at_ms "Thời điểm nhận gói tin lỗi, UTC epoch ms"
-        TEXT reason "Lý do từ chối (vd: INVALID_PRICE, FUTURE_TIMESTAMP)"
-        TEXT raw_payload "Nội dung JSON thô bị lỗi"
+    raw_rejected_events {
+        bigserial id PK "Auto-increment ID"
+        bigint received_at_ms "Reception time (UTC epoch ms)"
+        text reason "Validation failure reason"
+        jsonb raw_payload "Original or fallback JSON payload"
     }
 
-    bars {
-        TEXT symbol PK "Mã cặp giao dịch"
-        INTEGER bar_seconds PK "Độ dài nến tính bằng giây (mặc định 5s)"
-        INTEGER bar_start_ms PK "Thời điểm bắt đầu nến, UTC epoch ms"
-        REAL open "Giá mở cửa (giao dịch đầu tiên trong nến)"
-        REAL high "Giá cao nhất trong nến"
-        REAL low "Giá thấp nhất trong nến"
-        REAL close "Giá đóng cửa (giao dịch cuối cùng trong nến)"
-        REAL volume "Tổng khối lượng coin giao dịch trong nến"
-        INTEGER trade_count "Số lượng giao dịch khớp lệnh trong nến"
+    ops_bars {
+        varchar symbol PK "Trading pair"
+        integer bar_seconds PK "Candle interval in seconds (60)"
+        bigint bar_start_ms PK "Candle start time (UTC epoch ms)"
+        numeric open "First trade price (NUMERIC 18,8)"
+        numeric high "Highest trade price (NUMERIC 18,8)"
+        numeric low "Lowest trade price (NUMERIC 18,8)"
+        numeric close "Last trade price (NUMERIC 18,8)"
+        numeric volume "Sum of trade quantities (NUMERIC 18,8)"
+        integer trade_count "Number of trades in candle"
     }
 
-    alerts {
-        INTEGER alert_id PK "Mã cảnh báo tự tăng"
-        TEXT symbol "Mã cặp giao dịch"
-        TEXT detector "Thuật toán phát hiện (vd: zscore_return, isolation_forest)"
-        INTEGER bar_start_ms "Thời điểm bắt đầu nến phát hiện bất thường"
-        INTEGER bar_end_ms "Thời điểm kết thúc nến phát hiện bất thường"
-        REAL score "Điểm bất thường tính được (vd: z-score = 3.42)"
-        REAL threshold "Ngưỡng kích hoạt cảnh báo (vd: 3.0)"
-        TEXT details_json "Chi tiết tính toán dạng JSON (mean, std, return...)"
-        INTEGER created_at_ms "Thời điểm cảnh báo được tạo"
+    ops_alerts {
+        bigserial alert_id PK "Auto-increment ID"
+        varchar symbol "Trading pair"
+        varchar detector "Detector key (e.g. z_score)"
+        bigint bar_start_ms "Alert candle start (UTC epoch ms)"
+        bigint bar_end_ms "Alert candle end (UTC epoch ms)"
+        double score "Anomaly score (e.g. Z-score)"
+        double threshold "Trigger threshold"
+        jsonb details_json "alert_type, severity"
+        bigint created_at_ms "Alert creation time (UTC epoch ms)"
     }
 
-    checkpoints {
-        TEXT name PK "Tên tiến trình / checkpoint (vd: processor_last_time_ms)"
-        INTEGER value "Giá trị lưu mốc (timestamp ms hoặc trade_id)"
-        INTEGER updated_at_ms "Thời điểm cập nhật mốc gần nhất"
+    ops_checkpoints {
+        varchar name PK "Worker name (e.g. bars_1m_worker)"
+        bigint value "Processed watermark (UTC epoch ms)"
+        bigint updated_at_ms "Last update time (UTC epoch ms)"
     }
 
-    trades ||--o{ bars : "được gom thành"
-    bars ||--o{ alerts : "kích hoạt"
+    ops_detector_config {
+        varchar config_key PK "Config key (e.g. z_score)"
+        numeric threshold "Trigger threshold (NUMERIC 10,4)"
+        integer window_size "Rolling window size in bars"
+        bigint updated_at_ms "Last update time (UTC epoch ms)"
+    }
+
+    ops_config_audit_log {
+        bigserial log_id PK "Auto-increment ID"
+        varchar config_key "Updated config key"
+        numeric old_threshold "Previous threshold"
+        numeric new_threshold "New threshold"
+        bigint changed_at_ms "Change time (UTC epoch ms)"
+    }
+
+    raw_trades ||--o{ ops_bars : "aggregated into"
+    ops_bars ||--o{ ops_alerts : "evaluated for"
+    ops_detector_config ||--o{ ops_config_audit_log : "audited by trigger"
 ```
 
 ---
 
-## 2. Đặc Tả Chi Tiết Từng Bảng
+## 2. Table Specifications
 
-### Bảng 1: `trades` (Giao dịch khớp lệnh hợp lệ)
-Lưu trữ toàn bộ các giao dịch riêng lẻ nhận từ sàn Binance đã vượt qua bước kiểm tra tính hợp lệ.
+### `raw.trades`
+Validated real-time trade events written idempotently (`ON CONFLICT (symbol, trade_id) DO NOTHING`).
+- **Primary Key:** `(symbol, trade_id)`
+- **Index:** `idx_trades_symbol_time ON raw.trades (symbol, trade_time_ms)`
+- **Constraints:** `CHECK (price > 0)`, `CHECK (quantity > 0)`
 
-| Tên cột | Kiểu SQLite | Ràng buộc | Đơn vị | Ý nghĩa | Ví dụ |
-|---|---|---|---|---|---|
-| `symbol` | `TEXT` | `NOT NULL` | - | Cặp giao dịch tiền mã hóa | `"BTCUSDT"` |
-| `trade_id` | `INTEGER` | `NOT NULL` | - | ID duy nhất do sàn Binance cấp (Khóa tự nhiên) | `6791836347` |
-| `price` | `REAL` | `NOT NULL, CHECK (price > 0)` | USDT | Giá khớp lệnh của 1 đồng coin | `80130.00` |
-| `quantity` | `REAL` | `NOT NULL, CHECK (quantity > 0)` | Coin (BTC) | Số lượng coin được mua/bán trong lệnh | `0.00233` |
-| `trade_time_ms` | `INTEGER` | `NOT NULL` | ms | Thời điểm khớp lệnh trên sàn (UTC epoch milliseconds) | `1792998879167` |
-| `is_buyer_maker` | `INTEGER` | `NOT NULL, CHECK (IN (0, 1))` | Boolean (0/1) | `1`: Bên bán chủ động xả; `0`: Bên mua chủ động gom | `1` |
-| `ingested_at_ms` | `INTEGER` | `NOT NULL` | ms | Thời điểm pipeline của chúng ta nhận và ghi bản ghi | `1792998879200` |
+### `raw.rejected_events`
+Dead-letter table storing malformed or unparseable events for debugging and auditing.
+- **Primary Key:** `id` (`BIGSERIAL`)
+- **Columns:** `received_at_ms` (`BIGINT NOT NULL`), `reason` (`TEXT NOT NULL`), `raw_payload` (`JSONB NOT NULL`)
 
-- **Khóa chính (PRIMARY KEY):** `(symbol, trade_id)` — Đảm bảo tính Idempotency: dù nạp lại dữ liệu bao nhiêu lần cũng không bao giờ bị trùng lặp.
-- **Index:** `idx_trades_symbol_time ON trades (symbol, trade_time_ms)` — Tăng tốc tối đa cho các truy vấn lọc giao dịch theo dải thời gian khi dựng nến.
+### `ops.bars`
+Aggregated OHLCV time bars (default 1-minute / `bar_seconds = 60`), populated by PySpark Structured Streaming (`ON CONFLICT DO UPDATE`) or batch fallback `process.py` (`ON CONFLICT DO NOTHING`).
+- **Primary Key:** `(symbol, bar_seconds, bar_start_ms)`
 
----
+### `ops.alerts`
+Detected anomaly alerts generated by `RollingZScoreDetector` (future ML detectors will write to the same table).
+- **Primary Key:** `alert_id` (`BIGSERIAL`)
+- **Unique Constraint:** `(symbol, detector, bar_end_ms)` (idempotent persistence)
+- **Index:** `idx_alerts_time ON ops.alerts (bar_end_ms)`
 
-### Bảng 2: `rejected_events` (Cách ly dữ liệu lỗi / Dead-Letter Queue)
-Lưu lại toàn bộ payload không hợp lệ để phục vụ truy vết lỗi và đảm bảo chất lượng dữ liệu.
+### `ops.checkpoints`
+Operational watermark offsets for batch/fallback workers (`bars_1m_worker`).
+- **Primary Key:** `name` (`VARCHAR(50)`)
 
-| Tên cột | Kiểu SQLite | Ràng buộc | Ý nghĩa | Ví dụ |
-|---|---|---|---|---|
-| `id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | ID tự tăng định danh lỗi | `1` |
-| `received_at_ms` | `INTEGER` | `NOT NULL` | Thời điểm nhận gói tin lỗi (epoch ms) | `1792998880000` |
-| `reason` | `TEXT` | `NOT NULL` | Mã lỗi phân loại lý do từ chối | `"PRICE_NON_POSITIVE"`, `"FUTURE_TIMESTAMP"` |
-| `raw_payload` | `TEXT` | `NOT NULL` | Chuỗi JSON nguyên bản do nguồn gửi tới | `{"price": "-10.5", ...}` |
-
----
-
-### Bảng 3: `bars` (Nến tổng hợp theo thời gian)
-Lưu trữ các thanh nến thời gian (OHLCV) được tổng hợp từ các giao dịch riêng lẻ trong mỗi chu kỳ thời gian (mặc định 5 giây).
-
-| Tên cột | Kiểu SQLite | Ràng buộc | Đơn vị | Ý nghĩa | Ví dụ |
-|---|---|---|---|---|---|
-| `symbol` | `TEXT` | `NOT NULL` | - | Cặp giao dịch | `"BTCUSDT"` |
-| `bar_seconds` | `INTEGER` | `NOT NULL` | giây | Khung thời gian của nến (Timeframe) | `5` |
-| `bar_start_ms` | `INTEGER` | `NOT NULL` | ms | Mốc thời gian bắt đầu cây nến (làm tròn bội số 5s) | `1792998875000` |
-| `open` | `REAL` | `NOT NULL` | USDT | Giá của giao dịch đầu tiên xuất hiện trong nến | `80120.00` |
-| `high` | `REAL` | `NOT NULL` | USDT | Giá cao nhất đạt được trong chu kỳ nến | `80150.00` |
-| `low` | `REAL` | `NOT NULL` | USDT | Giá thấp nhất đạt được trong chu kỳ nến | `80110.00` |
-| `close` | `REAL` | `NOT NULL` | USDT | Giá của giao dịch cuối cùng trong nến | `80145.00` |
-| `volume` | `REAL` | `NOT NULL` | Coin (BTC) | Tổng khối lượng coin được giao dịch trong nến | `12.45` |
-| `trade_count` | `INTEGER` | `NOT NULL` | Lệnh | Tổng số lượng giao dịch đã khớp trong nến | `142` |
-
-- **Khóa chính (PRIMARY KEY):** `(symbol, bar_seconds, bar_start_ms)` — Mỗi cây nến tại một khung giờ chỉ tồn tại duy nhất một bản ghi.
+### `ops.detector_config` & `ops.config_audit_log`
+Live detector parameters read by `process.py` and snapshotted via SCD Type 2 in dbt (`snp_detector_config`). Updates to `threshold` automatically fire trigger `trg_detector_config_audit`, logging `old_threshold` and `new_threshold` into `ops.config_audit_log`.
 
 ---
 
-### Bảng 4: `alerts` (Lưu vết các cảnh báo bất thường)
-Lưu trữ thông tin các sự kiện bất thường được phát hiện bởi các thuật toán thống kê (Z-Score) hoặc mô hình học máy (Isolation Forest).
+## 3. Stored Routines & Least-Privilege RBAC
 
-| Tên cột | Kiểu SQLite | Ràng buộc | Ý nghĩa | Ví dụ |
-|---|---|---|---|---|
-| `alert_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | ID định danh cảnh báo | `1` |
-| `symbol` | `TEXT` | `NOT NULL` | Cặp giao dịch xuất hiện bất thường | `"BTCUSDT"` |
-| `detector` | `TEXT` | `NOT NULL` | Tên bộ phát hiện bất thường | `"zscore_return"`, `"isolation_forest"` |
-| `bar_start_ms` | `INTEGER` | `NOT NULL` | Thời gian bắt đầu cây nến bị bất thường | `1792998875000` |
-| `bar_end_ms` | `INTEGER` | `NOT NULL` | Thời gian kết thúc cây nến bị bất thường | `1792998880000` |
-| `score` | `REAL` | `NOT NULL` | Điểm số bất thường thực tế tính được | `3.42` |
-| `threshold` | `REAL` | `NOT NULL` | Ngưỡng kích hoạt quy định | `3.0` |
-| `details_json` | `TEXT` | `NOT NULL` | Chi tiết thống kê bổ sung (dạng JSON) | `{"mean": 80100.0, "std": 12.5, "z": 3.42}` |
-| `created_at_ms` | `INTEGER` | `NOT NULL` | Thời điểm phát hiện và ghi nhận cảnh báo | `1792998880150` |
-
-- **Ràng buộc duy nhất (UNIQUE CONSTRAINT):** `UNIQUE (symbol, detector, bar_end_ms)` — Chống spam cảnh báo: mỗi thuật toán chỉ được phát 1 cảnh báo duy nhất cho một cây nến.
-- **Index:** `idx_alerts_time ON alerts (bar_end_ms)` — Tối ưu cho API truy vấn danh sách cảnh báo gần nhất.
-
----
-
-### Bảng 5: `checkpoints` (Lưu trạng thái tiến trình)
-Lưu vết trạng thái tiến trình (watermark) giúp hệ thống khi khởi động lại (restart) biết chính xác cần tiếp tục xử lý từ đâu mà không bị lặp hay bỏ sót.
-
-| Tên cột | Kiểu SQLite | Ràng buộc | Ý nghĩa | Ví dụ |
-|---|---|---|---|---|
-| `name` | `TEXT` | `PRIMARY KEY` | Tên của checkpoint | `"processor_last_bar_time"` |
-| `value` | `INTEGER` | `NOT NULL` | Giá trị mốc đã xử lý xong (timestamp ms) | `1792998875000` |
-| `updated_at_ms` | `INTEGER` | `NOT NULL` | Thời điểm cập nhật mốc | `1792998880200` |
+| Object | Type | Purpose |
+|---|---|---|
+| `ops.fn_find_trade_gaps(p_symbol)` | Function (`PL/pgSQL`) | Uses `LAG(trade_id) OVER (ORDER BY trade_id)` to detect missing exchange trade IDs. |
+| `ops.sp_maintain_raw_trades(p_retention_days)` | Procedure (`PL/pgSQL`) | Validates `p_retention_days > 0` and deletes expired rows from `raw.trades`. |
+| `app_writer` | Role | `SELECT`, `INSERT` on `raw` and `ops`. |
+| `dbt_runner` | Role | `SELECT` on `raw` and `ops`; `ALL` on `staging` and `marts`. |
+| `bi_reader` | Role | `SELECT` only on `marts` (including `ALTER DEFAULT PRIVILEGES FOR ROLE dbt_runner`). |
