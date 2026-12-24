@@ -41,7 +41,7 @@ def get_health(conn:psycopg.Connection=Depends(get_db)) -> HealthResponse:
             cur.fetchone()
         return HealthResponse(status="ok", database="connected")
     except psycopg.Error as e:
-        raise HTTPException(status_code=503,detail=f'DB Error: {e}')
+        raise HTTPException(status_code=503,detail=f'DB Error: {e}') from e
 
 @app.get("/trades/latest", response_model=list[TradeResponse])
 def get_latest_trades(

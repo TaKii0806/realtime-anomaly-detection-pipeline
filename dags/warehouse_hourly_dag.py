@@ -31,7 +31,7 @@ def check_trade_id_gaps(symbol:str="BTCUSDT", **context) -> dict[str, str|int]:
     finally:
         if conn is not None:
             conn.close()
-    if row == None or int(row[0]) == 0:
+    if row is None or int(row[0]) == 0:
         logger.info("No missing count detected.")
         gap_count = 0
         total_missing_trades = 0

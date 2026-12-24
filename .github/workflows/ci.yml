@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   lint-and-secrets:
-    name: Lint (ruff) & Secret Scan (gitleaks)
+    name: Lint (ruff & bandit) & Secret Scan (gitleaks)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,9 +31,15 @@ jobs:
 
       - name: Install ruff
         run: pip install "ruff>=0.1.0"
+      
+      - name: Install bandit
+        run: pip install "bandit>=1.7"
 
       - name: Run ruff linter
         run: ruff check src/ tests/ dags/
+      
+      - name: Run bandit linter
+        run: bandit -r src/ -ll
 
   dbt-parse:
     name: Validate dbt Project
@@ -106,3 +112,32 @@ jobs:
           DATABASE_URL: "host=localhost port=5432 dbname=crypto_dw user=crypto_user password=crypto_secret_password_2026"
           TEST_DATABASE_URL: "host=localhost port=5432 dbname=crypto_dw user=crypto_user password=crypto_secret_password_2026"
         run: pytest -v
+  container-security:
+    name: Docker build test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Build Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/api/Dockerfile
+          push: false
+          load: true
+          tags: crypto-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      - name: Run trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: crypto-api:ci
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"

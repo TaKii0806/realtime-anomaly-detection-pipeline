@@ -23,7 +23,7 @@ def parse_trade(raw:dict, *, expected_symbol:str="BTCUSDT", now_ms:int | None = 
         price = float(raw['p'])
         quantity = float(raw['q'])
     except (ValueError, TypeError) as err:
-        raise ValidationError(f'Invalid number format: {err}')
+        raise ValidationError(f'Invalid number format: {err}') from err
     if math.isnan(price) or math.isnan(quantity) or math.isinf(quantity) or math.isinf(price):
         raise ValidationError("Price and quantity mustn't be NaN or Inf")
     if price <= 0 or quantity <= 0:
